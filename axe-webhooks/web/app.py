@@ -3,10 +3,26 @@ import json
 import requests
 import socket
 import subprocess
+import hashlib
 from datetime import datetime, timezone
 from flask import Flask, render_template, request, redirect, jsonify
 
 app = Flask(__name__)
+
+# Generate cache-busting version hash
+def get_static_version():
+    """Generate a version hash for cache busting based on template modification time"""
+    try:
+        template_path = os.path.join(app.root_path, 'templates', 'index.html')
+        mtime = os.path.getmtime(template_path)
+        # Create a short hash from the modification time
+        return hashlib.md5(str(mtime).encode()).hexdigest()[:8]
+    except Exception:
+        # Fallback to timestamp if file not found
+        return hashlib.md5(str(datetime.now().timestamp()).encode()).hexdigest()[:8]
+
+# Store version at startup
+STATIC_VERSION = get_static_version()
 
 CONFIG_PATH = "/data/config.json"
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
@@ -176,7 +192,18 @@ def index():
     needs_pw = ADMIN_PASSWORD and not check_password(pw)
     cfg = load_config()
     detected_ip = get_host_ip()
-    return render_template("index.html", cfg=cfg, needs_pw=needs_pw, detected_ip=detected_ip)
+    response = app.make_response(render_template(
+        "index.html", 
+        cfg=cfg, 
+        needs_pw=needs_pw, 
+        detected_ip=detected_ip,
+        version=STATIC_VERSION
+    ))
+    # Set cache control headers to prevent caching
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    return response
 
 @app.route("/save", methods=["POST"])
 def save():
